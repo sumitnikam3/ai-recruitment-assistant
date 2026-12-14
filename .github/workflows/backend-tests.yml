@@ -1,0 +1,23 @@
+# Builds the .NET API and runs the xUnit tests on every push and pull request.
+name: Backend build and tests
+
+on:
+  push:
+    paths: ["backend/**", ".github/workflows/backend-tests.yml"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet restore RecruitAI.sln
+      - run: dotnet build RecruitAI.sln --no-restore -c Release
+      - run: dotnet test RecruitAI.sln --no-build -c Release --verbosity normal

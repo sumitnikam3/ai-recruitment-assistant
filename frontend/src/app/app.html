@@ -1,0 +1,179 @@
+<header class="topbar">
+  <div class="wrap bar">
+    <div class="brand"><span class="logo">AI</span><div><b>RecruitAI</b><small>AI Recruitment Assistant</small></div></div>
+    <nav>
+      <a href="https://github.com/sumitnikam3/ai-recruitment-assistant" target="_blank" rel="noopener">GitHub</a>
+      <a class="by" href="https://sumitnikam3.github.io" target="_blank" rel="noopener">Built by Sumit Nikam</a>
+    </nav>
+  </div>
+</header>
+
+<section class="hero">
+  <div class="wrap">
+    <h1>Rank resumes against a job description with AI</h1>
+    <p>Semantic search finds the closest candidates, then an LLM explains each match: score, strengths, gaps and interview questions.
+      Built with <b>.NET 8</b>, <b>Angular</b>, <b>Gemini</b> and <b>MongoDB Atlas Vector Search</b>.</p>
+  </div>
+</section>
+
+@if (serverState() !== 'ready') {
+  <div class="wrap">
+    <div class="status" [class.down]="serverState() === 'down'">
+      @switch (serverState()) {
+        @case ('checking') { <span class="spinner"></span> Connecting to the API… }
+        @case ('waking') { <span class="spinner"></span> Starting the free server. The first visit can take up to a minute… }
+        @case ('down') { The API is not reachable right now. <button class="link" (click)="retryServer()">Try again</button> }
+      }
+    </div>
+  </div>
+}
+
+<main class="wrap layout">
+  <!-- Sidebar: jobs -->
+  <aside class="side">
+    <h3>Demo job</h3>
+    @for (s of samples(); track s.id) {
+      <button class="job-item" [class.active]="job()?.id === s.id" (click)="openJob(s.id)">
+        <b>{{ s.title }}</b><small>{{ s.candidateCount }} sample resumes · read-only</small>
+      </button>
+    }
+    <h3>My jobs</h3>
+    @for (j of myJobs(); track j.id) {
+      <button class="job-item" [class.active]="job()?.id === j.id" (click)="openJob(j.id)"><b>{{ j.title }}</b><small>Saved in this browser</small></button>
+    } @empty {
+      <p class="muted small">No jobs yet.</p>
+    }
+    <button class="btn ghost full" (click)="startCreate()" [disabled]="serverState() !== 'ready'">+ New job</button>
+    <p class="muted small privacy">Your jobs and resumes are deleted automatically after 24 hours. Please don't upload real personal data to this public demo.</p>
+  </aside>
+
+  <section class="content">
+    @if (error()) { <div class="alert">{{ error() }}</div> }
+
+    <!-- Create job -->
+    @if (creating()) {
+      <div class="card">
+        <h2>Create a job</h2>
+        <label>Job title<input [(ngModel)]="newTitle" maxlength="120" placeholder="e.g. .NET Developer"></label>
+        <label>Job description<textarea [(ngModel)]="newDescription" rows="9" maxlength="8000" placeholder="Paste the job description (at least 50 characters)…"></textarea></label>
+        <div class="row">
+          <button class="btn" (click)="createJob()" [disabled]="busy() === 'creating'">{{ busy() === 'creating' ? 'Creating…' : 'Create job' }}</button>
+          <button class="btn ghost" (click)="useSampleJd()">Fill sample description</button>
+        </div>
+      </div>
+    }
+
+    @if (job(); as j) {
+      <!-- Job header -->
+      <div class="card">
+        <div class="job-head">
+          <div>
+            <h2>{{ j.title }}</h2>
+            @if (j.isSample) { <span class="pill">Sample job · synthetic resumes</span> }
+            @else if (hoursLeft() !== null) { <span class="pill warn">Deleted in ~{{ hoursLeft() }} h</span> }
+          </div>
+          <button class="btn big" (click)="rank()" [disabled]="busy() === 'ranking' || candidates().length === 0">
+            @if (busy() === 'ranking') { <span class="spinner light"></span> Ranking… } @else { ✦ Rank candidates with AI }
+          </button>
+        </div>
+        <details><summary>Job description</summary><pre>{{ j.description }}</pre></details>
+        @if (busy() === 'ranking') {
+          <p class="muted small">Creating embeddings, running vector search and asking the LLM to review each candidate. The first run can take 20-60 seconds; results are cached after that.</p>
+        }
+      </div>
+
+      <!-- Upload -->
+      @if (!isSample()) {
+        <div class="card">
+          <h3>Add resumes <span class="muted small">(PDF or TXT, up to 5 at a time, max 15 per job)</span></h3>
+          @if (!pasteMode()) {
+            <label class="drop" [class.over]="dragOver()"
+                   (dragover)="$event.preventDefault(); dragOver.set(true)" (dragleave)="dragOver.set(false)" (drop)="onDrop($event)">
+              <input type="file" accept=".pdf,.txt" multiple (change)="onFiles($any($event.target).files); $any($event.target).value=''">
+              @if (busy() === 'uploading') { <span class="spinner"></span> Reading resumes and creating embeddings… }
+              @else { <b>Drop resumes here</b> or click to choose files }
+            </label>
+            <button class="link" (click)="pasteMode.set(true)">or paste resume text</button>
+          } @else {
+            <label>Candidate name<input [(ngModel)]="pasteName" maxlength="80"></label>
+            <label>Resume text<textarea [(ngModel)]="pasteText" rows="7" maxlength="20000"></textarea></label>
+            <div class="row">
+              <button class="btn" (click)="addPasted()" [disabled]="busy() === 'uploading'">Add candidate</button>
+              <button class="btn ghost" (click)="pasteMode.set(false)">Cancel</button>
+            </div>
+          }
+          @for (e of uploadErrors(); track e) { <div class="alert small">{{ e }}</div> }
+        </div>
+      }
+
+      <!-- Candidates -->
+      @if (ranked().length === 0) {
+        <div class="card">
+          <h3>Candidates ({{ candidates().length }})</h3>
+          @for (c of candidates(); track c.id) {
+            <div class="cand">
+              <div><b>{{ c.name }}</b><p class="muted small">{{ c.preview }}</p></div>
+              @if (!isSample()) { <button class="link danger" (click)="removeCandidate(c)">Remove</button> }
+            </div>
+          } @empty {
+            <p class="muted">No resumes yet. Upload a few to get started.</p>
+          }
+        </div>
+      } @else {
+        <div class="card">
+          <h3>AI ranking</h3>
+          @if (notice()) { <div class="notice">{{ notice() }}</div> }
+          <div class="legend muted small"><span><i class="dot ai"></i>AI fit score (LLM review)</span><span><i class="dot sem"></i>Semantic similarity (vector search)</span></div>
+          @for (r of ranked(); track r.id) {
+            <div class="rank-row" [class.open]="expanded() === r.id">
+              <button class="rank-main" (click)="toggle(r.id)">
+                <span class="rank-no">#{{ r.rank }}</span>
+                <span class="rank-name"><b>{{ r.name }}</b><small>{{ r.analysis?.summary ?? 'Ranked by semantic similarity only.' }}</small></span>
+                <span class="scores">
+                  <span class="score {{ scoreClass(r.aiScore) }}">{{ r.aiScore ?? '–' }}</span>
+                  <span class="simbar"><i [style.width.%]="r.semanticMatch"></i></span>
+                  <small>{{ r.semanticMatch }}%</small>
+                </span>
+              </button>
+              @if (expanded() === r.id && r.analysis; as a) {
+                <div class="detail">
+                  <div><h4>✅ Strengths</h4><ul>@for (s of a.strengths; track $index) { <li>{{ s }}</li> }</ul></div>
+                  <div><h4>⚠️ Gaps</h4><ul>@for (g of a.gaps; track $index) { <li>{{ g }}</li> }</ul></div>
+                  <div><h4>🎤 Interview questions</h4><ol>@for (q of a.interviewQuestions; track $index) { <li>{{ q }}</li> }</ol></div>
+                </div>
+              }
+            </div>
+          }
+        </div>
+      }
+
+      <!-- Ask AI -->
+      @if (candidates().length > 0) {
+        <div class="card">
+          <h3>Ask AI about these candidates</h3>
+          <form class="row" (ngSubmit)="ask()">
+            <input name="q" [(ngModel)]="question" maxlength="300" placeholder="e.g. Who has worked with microservices?">
+            <button class="btn" type="submit" [disabled]="busy() === 'asking'">{{ busy() === 'asking' ? 'Thinking…' : 'Ask' }}</button>
+          </form>
+          <div class="chips">@for (s of suggestions; track s) { <button (click)="ask(s)">{{ s }}</button> }</div>
+          @if (answer(); as a) {
+            <div class="answer"><pre>{{ a.answer }}</pre><small class="muted">Based on: {{ a.sources.join(', ') }}</small></div>
+          }
+        </div>
+      }
+    }
+
+    <!-- How it works -->
+    <div class="card how">
+      <h3>How it works</h3>
+      <ol class="steps">
+        <li><b>Embeddings</b><span>Resumes and the job description become 768-dimension vectors (Gemini embedding model).</span></li>
+        <li><b>Vector search</b><span>MongoDB Atlas <code>$vectorSearch</code> finds the most similar resumes for the job.</span></li>
+        <li><b>LLM review</b><span>Gemini scores the top candidates with a strict JSON schema, ignoring personal attributes.</span></li>
+        <li><b>RAG Q&amp;A</b><span>Questions retrieve the most relevant resumes, and the answer is grounded in them.</span></li>
+      </ol>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap foot">Demo project by <a href="https://sumitnikam3.github.io" target="_blank" rel="noopener">Sumit Nikam</a> · .NET 8 · Angular · Gemini · MongoDB Atlas</footer>
