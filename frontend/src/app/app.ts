@@ -214,9 +214,14 @@ export class App implements OnInit {
     this.error.set(null);
     this.answer.set(null);
     this.api.ask(job.id, this.question.trim()).subscribe({
-      next: a => { this.busy.set(''); this.answer.set(a); },
+      next: a => { this.busy.set(''); this.answer.set({ ...a, answer: this.cleanMarkdown(a.answer) }); },
       error: e => { this.busy.set(''); this.error.set(e.message); }
     });
+  }
+
+  /** The LLM sometimes answers in Markdown; show it as clean plain text. */
+  private cleanMarkdown(text: string): string {
+    return text.replace(/\*\*(.+?)\*\*/g, '$1').replace(/^\s*[*-]\s+/gm, '• ');
   }
 
   scoreClass(score: number | null): string {
